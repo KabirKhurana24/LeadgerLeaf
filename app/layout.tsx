@@ -1,3 +1,4 @@
+import "./scan.css";
 import "@fontsource-variable/inter";
 import "./style.css";
 export const metadata = { title: "LedgerLeaf | Invoice inbox" };

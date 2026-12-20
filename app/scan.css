@@ -1,0 +1,88 @@
+.drop .scanActions,
+.cameraBox > div,
+.scanTools {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+.drop .scanActions button {
+  margin: 0;
+}
+.cameraBtn,
+.scanTools button {
+  border: 1px solid #c7d4cc;
+  border-radius: 9px;
+  background: white;
+  padding: 12px 16px;
+  font-size: 14px;
+}
+.cameraBtn svg,
+.cameraBox svg {
+  width: 19px;
+  height: 19px;
+}
+.cameraShade {
+  position: fixed;
+  inset: 0;
+  z-index: 99;
+  background: #101422bb;
+  display: grid;
+  place-items: center;
+  color: #18291f;
+}
+.cameraBox {
+  width: min(620px, 94%);
+  max-height: 94dvh;
+  overflow: auto;
+  background: white;
+  border-radius: 18px;
+  padding: 22px;
+}
+.cameraBox > button {
+  float: right;
+}
+.cameraBox video,
+.cameraBox img {
+  display: block;
+  width: 100%;
+  max-height: 58dvh;
+  object-fit: contain;
+  margin: 18px auto;
+  background: #121715;
+  border-radius: 12px;
+}
+.cameraBox > div {
+  justify-content: space-between;
+  margin-top: 12px;
+}
+.scanTools {
+  margin: 18px 0;
+  gap: 10px;
+}
+.scanTools button {
+  padding: 9px 13px;
+  font-size: 13px;
+}
+.scanNote {
+  padding: 13px 16px;
+  background: #fff6dc;
+  color: #734814;
+  border-radius: 10px;
+  margin: 15px 0;
+}
+@media (max-width: 840px) {
+  .drop {
+    flex-wrap: wrap;
+  }
+  .drop .scanActions {
+    width: 100%;
+    justify-content: center;
+  }
+  .drop .scanActions button {
+    width: auto;
+    padding: 11px;
+    font-size: 13px;
+  }
+}

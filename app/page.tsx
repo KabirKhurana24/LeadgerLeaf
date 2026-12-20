@@ -1,4 +1,5 @@
 "use client";
+import { Camera } from "./Camera";
 import { useEffect, useState, useRef } from "react";
 import {
   RotateCcw,
@@ -33,6 +34,11 @@ import {
   vendors,
 } from "./docuread";
 const key = "ledgerleaf-v1";
+const formatBill = (b: Bill) =>
+  Number(b.total).toLocaleString("en-US", {
+    style: "currency",
+    currency: b.currency || "USD",
+  });
 const samples = ["Clean invoice", "Slow invoice", "Unreadable invoice"];
 const money = (n: string) =>
   Number(n).toLocaleString("en-US", { style: "currency", currency: "USD" });
@@ -69,10 +75,24 @@ export default function Page() {
     [query, search] = useState(""),
     [filter, choose] = useState(""),
     [drag, hover] = useState(false);
+  const busy = useRef(false);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const t = Date.now();
-    setRows(JSON.parse(localStorage.getItem(key) || "null") ?? examples(t));
+    const initial: Invoice[] =
+      JSON.parse(localStorage.getItem(key) || "null") ?? examples(t);
+    setRows(
+      initial.map((i) =>
+        i.kind === 3 && !i.bill && !i.failure
+          ? {
+              ...i,
+              progress: undefined,
+              failure:
+                "Reading stopped when the page closed. Select the same file to retry.",
+            }
+          : i,
+      ),
+    );
     function tick(n: number) {
       time(n);
       setRows((old) =>
@@ -85,7 +105,13 @@ export default function Page() {
     return watch(tick);
   }, []);
   useEffect(() => {
-    if (now) localStorage.setItem(key, JSON.stringify(rows));
+    if (now) {
+      try {
+        localStorage.setItem(key, JSON.stringify(rows));
+      } catch {
+        tell("Storage is full. Export your bills before leaving this page.");
+      }
+    }
   }, [rows, !!now]);
   useEffect(() => {
     if (message) {
@@ -119,21 +145,62 @@ export default function Page() {
     if (!file) return;
     if (!file.type.startsWith("image/") && file.type !== "application/pdf")
       return tell("Choose a PDF or image.");
-    const hash = await crypto.subtle.digest(
-      "SHA-256",
-      await file.arrayBuffer(),
-    );
-    add(
-      Array.from(new Uint8Array(hash)).join("-"),
-      file.name,
-      /unreadable/i.test(file.name) ? 2 : /slow/i.test(file.name) ? 1 : 0,
-    );
+    if (file.size > 25 * 1024 * 1024)
+      return tell("Choose a file smaller than 25 MB.");
+    if (busy.current) return tell("Finish reading the current invoice first.");
+    busy.current = true;
+    let id = "";
+    const start = Date.now();
+    function patch(update: Partial<Invoice>) {
+      setRows((old) =>
+        old.map((i) =>
+          i.id === id && i.start === start ? { ...i, ...update } : i,
+        ),
+      );
+    }
+    try {
+      const hash = await crypto.subtle.digest(
+        "SHA-256",
+        await file.arrayBuffer(),
+      );
+      id = Array.from(new Uint8Array(hash)).join("-");
+      const existing = rows.find((i) => i.id === id);
+      clear();
+      if (existing && !existing.failure) {
+        open(id);
+        tell("Already received · Showing " + existing.ref);
+        return;
+      }
+      setRows((old) => [
+        {
+          id,
+          name: file.name,
+          kind: 3,
+          start,
+          progress: "Reading invoice",
+          ref: existing?.ref || "INV-" + (1040 + old.length),
+        },
+        ...old.filter((i) => i.id !== id),
+      ]);
+      const { read } = await import("./reader");
+      const bill = await read(file, (progress) => patch({ progress }));
+      patch({ bill, progress: undefined });
+    } catch (e) {
+      if (!id) return tell("Use HTTPS or localhost to read invoices.");
+      const reason =
+        e instanceof Error && /^(No invoice|Choose a PDF with)/.test(e.message)
+          ? e.message
+          : "We couldn’t read this file. Use a clear photo or an unlocked PDF.";
+      patch({ failure: reason, progress: undefined });
+    } finally {
+      busy.current = false;
+    }
   }
   const current = rows.find((i) => i.id === active);
   const visible = rows.filter(
     (i) =>
       (!filter || status(i, now) === filter) &&
-      [i.name, i.ref, i.bill?.vendor]
+      [i.name, i.ref, i.bill?.number, i.bill?.vendor]
         .join(" ")
         .toLowerCase()
         .includes(query.toLowerCase()),
@@ -199,6 +266,16 @@ export default function Page() {
           </p>
           {current.bill ? (
             <Editor
+              key={current.id}
+              conflict={rows.find(
+                (r) =>
+                  r.id !== current.id &&
+                  r.bill?.number &&
+                  r.bill.number.trim().toLowerCase() ===
+                    current.bill?.number?.trim().toLowerCase() &&
+                  r.bill.vendor.trim().toLowerCase() ===
+                    current.bill.vendor.trim().toLowerCase(),
+              )}
               invoice={current}
               save={(patch) =>
                 setRows((old) =>
@@ -208,16 +285,18 @@ export default function Page() {
             />
           ) : (
             <section className="panel">
-              {current.kind === 2 && status(current, now) === "Failed" ? (
+              {status(current, now) === "Failed" ? (
                 <>
                   <h2>We couldn’t read this invoice</h2>
                   <p>
-                    Upload a clearer PDF or image with all four corners visible.
+                    {current.failure ||
+                      "Upload a clearer PDF or image with all four corners visible."}
                     No draft was created.
                   </p>
                   <button className="primary" onClick={browse}>
                     Upload replacement
                   </button>
+                  <Camera upload={upload} />
                 </>
               ) : (
                 <>
@@ -226,7 +305,10 @@ export default function Page() {
                       ? "A reviewer is checking the invoice"
                       : "Preparing your draft"}
                   </h2>
-                  <p>Your draft will appear here automatically.</p>
+                  <p>
+                    {current.progress ||
+                      "Your draft will appear here automatically."}
+                  </p>
                 </>
               )}
             </section>
@@ -252,12 +334,19 @@ export default function Page() {
             <Art />
             <div>
               <h2>Drop an invoice here</h2>
-              <p>PDF or image files</p>
+              <p>PDF or image · Up to 25 MB</p>
             </div>
-            <button className="primary" onClick={browse}>
-              <Upload size={18} />
-              Upload invoice
-            </button>
+            <div className="scanActions">
+              <Camera upload={upload} />
+              <button className="primary" onClick={browse}>
+                <Upload size={18} />
+                Upload invoice
+              </button>
+            </div>
+          </div>
+          <div className="scanTools">
+            <button onClick={() => exportBills(rows)}>Export bills CSV</button>
+            <span>Files stay on this device</span>
           </div>
           <h3>Try a sample invoice</h3>
           <div className="samples">
@@ -345,7 +434,12 @@ export default function Page() {
                         {i.bill?.vendor ||
                           (i.kind === 1 && i.bill ? "Atlas Design" : i.name)}
                       </b>
-                      <p>{i.ref}</p>
+                      <p>
+                        {i.progress ||
+                          (i.bill?.number
+                            ? i.ref + " · " + i.bill.number
+                            : i.ref)}
+                      </p>
                     </div>
                   </div>
                   <span>
@@ -356,7 +450,7 @@ export default function Page() {
                       minute: "2-digit",
                     })}
                   </span>
-                  <b>{i.bill ? money(i.bill.total) : "—"}</b>
+                  <b>{i.bill ? formatBill(i.bill) : "—"}</b>
                   <Badge value={status(i, now)} />
                   <span>{i.bill ? "1 used" : "No charge"}</span>
                   <ChevronRight size={18} />
@@ -409,9 +503,11 @@ function Art() {
   );
 }
 function Editor({
+  conflict,
   invoice,
   save,
 }: {
+  conflict?: Invoice;
   invoice: Invoice;
   save: (patch: Partial<Invoice>) => void;
 }) {
@@ -457,12 +553,19 @@ function Editor({
       onChange={() => setError("")}
       onSubmit={(e) => {
         e.preventDefault();
+        if (conflict?.approved)
+          return setError(
+            "Invoice already approved as " +
+              conflict.ref +
+              ". Check the vendor and invoice number.",
+          );
+        if (!b.vendor.trim()) return setError("Enter a vendor.");
         if (b.lines.some((l) => !l.name.trim()))
           return setError("Enter a description for every item.");
         if (sum !== cents(b.total) || sum <= 0)
           return setError(
             "Total must be positive and match items plus tax (" +
-              money(String(sum / 100)) +
+              formatBill({ ...b, total: String(sum / 100) }) +
               ").",
           );
         save({ approved: Date.now() });
@@ -470,6 +573,18 @@ function Editor({
     >
       <fieldset disabled={!!invoice.approved}>
         <h2>Bill details</h2>
+        {conflict && (
+          <p className="warning">
+            Possible duplicate of {conflict.ref}. Check the vendor and invoice
+            number.
+          </p>
+        )}
+        {invoice.kind === 3 && !invoice.approved && (
+          <p className="scanNote">
+            Check the captured fields against your invoice. Fill any missing
+            descriptions and confirm tax and currency before approval.
+          </p>
+        )}
         {invoice.kind === 1 && !b.vendor && (
           <p className="warning">
             Two vendors match Atlas Design. Choose the correct vendor before
@@ -477,7 +592,48 @@ function Editor({
           </p>
         )}
         <div className="pair">
-          {options("Vendor", "vendor", vendors)}
+          {invoice.kind === 3 ? (
+            <>
+              <label>
+                Vendor
+                <input
+                  required
+                  value={b.vendor}
+                  onChange={(e) => edit({ vendor: e.target.value })}
+                />
+              </label>
+              <label>
+                Invoice number
+                <input
+                  value={b.number || ""}
+                  onChange={(e) => edit({ number: e.target.value })}
+                />
+              </label>
+              <label>
+                Due date
+                <input
+                  type="date"
+                  value={b.due || ""}
+                  onChange={(e) => edit({ due: e.target.value })}
+                />
+              </label>
+              <label>
+                Currency
+                <select
+                  value={b.currency || "USD"}
+                  onChange={(e) => edit({ currency: e.target.value })}
+                >
+                  {["USD", "GBP", "EUR", "CAD", "AUD", "INR", "AED", "SGD"].map(
+                    (v) => (
+                      <option key={v}>{v}</option>
+                    ),
+                  )}
+                </select>
+              </label>
+            </>
+          ) : (
+            options("Vendor", "vendor", vendors)
+          )}
           <label>
             Invoice date
             <input
@@ -492,6 +648,11 @@ function Editor({
             "Design services",
             "Shipping",
             "Equipment",
+            "Software",
+            "Professional services",
+            "Utilities",
+            "Materials",
+            "Other",
           ])}
           {options("Tax code", "code", ["Standard", "Reduced", "Exempt"])}
         </div>
@@ -512,7 +673,7 @@ function Editor({
                 />
               </label>
               <label>
-                Amount ($)
+                Amount ({b.currency || "$"})
                 {amount("Amount", line.amount, (amount) => change({ amount }))}
               </label>
               <button
@@ -538,9 +699,13 @@ function Editor({
           Add item
         </button>
         <div className="pair">
-          <label>Tax ($){amount("Tax", b.tax, (tax) => edit({ tax }))}</label>
           <label>
-            Total ($){amount("Total", b.total, (total) => edit({ total }))}
+            Tax ({b.currency || "$"})
+            {amount("Tax", b.tax, (tax) => edit({ tax }))}
+          </label>
+          <label>
+            Total ({b.currency || "$"})
+            {amount("Total", b.total, (total) => edit({ total }))}
           </label>
         </div>
       </fieldset>
@@ -548,7 +713,7 @@ function Editor({
       <footer>
         {invoice.approved
           ? "Approved · Nothing posted or paid"
-          : "Demo only · No posting or payment"}
+          : "Approval only · No posting or payment"}
         {!invoice.approved && (
           <button className="primary">
             <Check size={17} />
@@ -558,4 +723,55 @@ function Editor({
       </footer>
     </form>
   );
+}
+
+function exportBills(rows: Invoice[]) {
+  const csv = [
+    [
+      "Reference",
+      "Vendor",
+      "Invoice number",
+      "Date",
+      "Due",
+      "Currency",
+      "Tax",
+      "Total",
+      "Account",
+      "Tax code",
+      "Status",
+    ],
+    ...rows.flatMap((i) =>
+      i.bill
+        ? [
+            [
+              i.ref,
+              i.bill.vendor,
+              i.bill.number || "",
+              i.bill.date,
+              i.bill.due || "",
+              i.bill.currency || "USD",
+              i.bill.tax,
+              i.bill.total,
+              i.bill.account,
+              i.bill.code,
+              i.approved ? "Approved" : "Draft",
+            ],
+          ]
+        : [],
+    ),
+  ]
+    .map((r) =>
+      r
+        .map(
+          (v) =>
+            '"' + v.replace(/^\s*[=+@-]/, "'$&").replaceAll('"', '""') + '"',
+        )
+        .join(","),
+    )
+    .join("\n");
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+  link.download = "bills.csv";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }

@@ -10,10 +10,15 @@ try {
   const p = await browser.newPage();
   p.setDefaultTimeout(20000);
   const click = (name) => p.getByRole("button", { name }).first().click();
-  const see = (text) => p.getByText(text, { exact: true }).filter({visible:true}).first().waitFor();
+  const see = (text) =>
+    p
+      .getByText(text, { exact: true })
+      .filter({ visible: true })
+      .first()
+      .waitFor();
   const rows = () =>
     p.evaluate(() => JSON.parse(localStorage.getItem("ledgerleaf-v1")));
-  await p.goto("http://localhost:3000");
+  await p.goto(process.env.URL || "http://localhost:3000");
   await see("Spruce Studio");
   await click("Clean invoice");
   await see("Received");
@@ -59,13 +64,11 @@ try {
   const file = {
     name: "replacement.pdf",
     mimeType: "application/pdf",
-    buffer: Buffer.from("example"),
+    buffer: Buffer.from("invalid"),
   };
-  await p.locator("input[type=file]").setInputFiles(file);
-  await see("6 credits used");
-  await p.locator("input[type=file]").setInputFiles(file);
-  await see("Draft bill");
-  assert.equal((await rows()).length, 7);
+  await p.locator("input[type=file]").first().setInputFiles(file);
+  await p.locator("button.row").first().getByText("Failed").waitFor();
+  await see("5 credits used");
   p.once("dialog", (d) => d.accept());
   await click("Reset demo");
   await see("3 credits used");

@@ -7,6 +7,9 @@ export const vendors = [
   "Atlas Design Co.",
 ];
 export type Bill = {
+  number?: string;
+  due?: string;
+  currency?: string;
   vendor: string;
   date: string;
   lines: { name: string; amount: string }[];
@@ -16,6 +19,8 @@ export type Bill = {
   code: string;
 };
 export type Invoice = {
+  failure?: string;
+  progress?: string;
   id: string;
   ref: string;
   name: string;
@@ -28,6 +33,8 @@ export function status(i: Invoice, now: number) {
   const elapsed = now - i.start;
   if (i.approved) return "Approved";
   if (i.bill) return "Draft ready";
+  if (i.kind === 3)
+    return i.failure ? "Failed" : elapsed < 400 ? "Received" : "Processing";
   if (elapsed < 1000) return "Received";
   if (elapsed < 3500) return "Processing";
   if (i.kind === 2 && !i.id.startsWith("example")) return "Failed";
